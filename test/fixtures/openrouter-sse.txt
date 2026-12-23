@@ -1,0 +1,8 @@
+: OPENROUTER PROCESSING
+
+data: {"id":"gen-abc","object":"chat.completion.chunk","model":"deepseek/deepseek-v4.1-flash-1214","provider":"Morph","choices":[{"index":0,"delta":{"content":"Hel"}}]}
+
+data: {"id":"gen-abc","object":"chat.completion.chunk","model":"deepseek/deepseek-v4.1-flash-1214","provider":"Morph","choices":[{"index":0,"delta":{"content":"lo"}}]}
+
+data: [DONE]
+
