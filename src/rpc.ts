@@ -2,6 +2,8 @@ import { Rpc } from "@opencode/plugin/rpc"
 
 export type ProviderState = {
   readonly provider: string
+  readonly previousProvider?: string
+  readonly switched?: boolean
   readonly generationID?: string
   readonly model?: string
   readonly at: number
@@ -10,6 +12,8 @@ export type ProviderState = {
 export type LatestOutput = {
   readonly found: boolean
   readonly provider?: string
+  readonly previousProvider?: string
+  readonly switched?: boolean
   readonly generationID?: string
   readonly model?: string
   readonly at?: number
@@ -21,6 +25,8 @@ export type SelectedEventData = ProviderState & {
 
 const providerStateProperties = {
   provider: { type: "string" },
+  previousProvider: { type: "string" },
+  switched: { type: "boolean" },
   generationID: { type: "string" },
   model: { type: "string" },
   at: { type: "number" },

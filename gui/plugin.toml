@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "openrouter-provider"
+name = "OpenRouter Provider"
+version = "0.2.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Show which upstream OpenRouter provider served each session"
+capabilities = ["server-rpc"]

@@ -278,6 +278,8 @@ describe("server plugin http.response integration", () => {
     expect(await harness.state.latest?.({ sessionID: "ses_parent" })).toMatchObject({
       found: true,
       provider: "StepFun",
+      previousProvider: "Morph",
+      switched: true,
       generationID: "gen-a2",
     })
 
@@ -293,6 +295,7 @@ describe("server plugin http.response integration", () => {
     expect(await harness.state.latest?.({ sessionID: "ses_child" })).toMatchObject({
       found: true,
       provider: "DeepSeek",
+      switched: false,
       generationID: "gen-b1",
     })
     expect(await harness.state.latest?.({ sessionID: "ses_parent" })).toMatchObject({

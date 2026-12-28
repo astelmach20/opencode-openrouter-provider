@@ -5,6 +5,8 @@ import { OpenRouterProviderRpc, type ProviderState } from "./rpc.js"
 function toProviderState(metadata: ProviderState): ProviderState {
   return {
     provider: metadata.provider,
+    ...(metadata.previousProvider !== undefined ? { previousProvider: metadata.previousProvider } : {}),
+    ...(metadata.switched !== undefined ? { switched: metadata.switched } : {}),
     ...(metadata.generationID !== undefined ? { generationID: metadata.generationID } : {}),
     ...(metadata.model !== undefined ? { model: metadata.model } : {}),
     at: metadata.at,
@@ -34,8 +36,12 @@ export default Plugin.define({
         const metadata = await inspectResponse(clone)
         if (!metadata || disposed) return
 
+        const previous = latest.get(sessionID)
+        const sameModel = !previous?.model || !metadata.model || previous.model === metadata.model
+        const switched = previous !== undefined && previous.provider !== metadata.provider && sameModel
         const state: ProviderState = {
           provider: metadata.provider,
+          ...(switched ? { previousProvider: previous.provider, switched: true } : { switched: false }),
           ...(metadata.generationID !== undefined ? { generationID: metadata.generationID } : {}),
           ...(metadata.model !== undefined ? { model: metadata.model } : {}),
           at: Date.now(),

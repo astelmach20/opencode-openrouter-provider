@@ -1,4 +1,6 @@
-# @itzfaisal/opencode-openrouter-provider
+# @astelmach20/opencode-openrouter-provider
+
+Fork of [`@itzfaisal/opencode-openrouter-provider`](https://github.com/iTzFaisal/opencode-openrouter-provider) with OpenCode Desktop GUI support (`./gui-experimental`, contract `1.22`), TUI sidebar section, and fallback switch highlighting.
 
 An [OpenCode](https://opencode.ai) V2 plugin that shows which upstream OpenRouter
 provider served the current session's latest primary model request, for example
@@ -15,13 +17,17 @@ stored or logged.
 
 ## Features
 
-- Live `<provider>` badge at the end of the prompt footer when the selected
-  prompt model uses the `openrouter` provider (visible even with the sidebar
-  hidden).
+- **CLI / TUI**: Live `<provider>` badge in the prompt footer and an **OpenRouter**
+  section in the right sidebar (`sidebar.content`), highlighted in warning color
+  when an upstream fallback switches providers for the same model.
+- **OpenCode Desktop**: Live provider badge in `session.header` and
+  `composer.toolbar` with hover tooltip details (provider, fallback switch, model,
+  and generation ID). Requests only the minimal `server-rpc` capability.
 - Per-session state: tabs and subagent sessions keep their own provider.
 - Updates live when a fallback provider serves a later request.
 - `/provider-used` slash command and **Show OpenRouter provider used** palette
-  command show provider, generation ID, model, and timestamp.
+  command (in both TUI and Desktop) show provider, previous provider on fallback,
+  generation ID, model, and timestamp.
 - Scoped to `providerID: "openrouter"` and `kind: "primary"` requests; non-2xx,
   malformed, and unsupported responses are ignored silently.
 - RPC events are filtered by location so multiple projects/instances do not
@@ -37,34 +43,12 @@ State is in memory only and resets when the plugin or server reloads.
 
 ## Install
 
-### From npm (recommended)
-
 ```sh
-opencode plugin add @itzfaisal/opencode-openrouter-provider
+opencode plugin add github:astelmach20/opencode-openrouter-provider
 ```
 
-Or add the package to `plugins` in `~/.config/opencode/opencode.json` (or
-`opencode.jsonc`):
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@itzfaisal/opencode-openrouter-provider"]
-}
-```
-
-To stay on a version range and receive updates automatically, specify one:
-
-```jsonc
-{
-  "plugins": ["@itzfaisal/opencode-openrouter-provider@^0.1.0"]
-}
-```
-
-Package page: <https://www.npmjs.com/package/@itzfaisal/opencode-openrouter-provider>
-
-OpenCode reloads plugin config automatically. If the badge does not appear,
-run `/reload` or restart OpenCode.
+When using OpenCode Desktop, approve the GUI plugin prompt the first time it
+loads (or enable it under **Settings > Extensions > Plugins**).
 
 ### From source
 

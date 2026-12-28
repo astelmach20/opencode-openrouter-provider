@@ -14,6 +14,10 @@ function parseProviderState(value: unknown): ProviderState | undefined {
 
   return {
     provider: record.provider,
+    ...(typeof record.previousProvider === "string" && record.previousProvider.length > 0
+      ? { previousProvider: record.previousProvider }
+      : {}),
+    ...(typeof record.switched === "boolean" ? { switched: record.switched } : {}),
     ...(typeof record.generationID === "string" && record.generationID.length > 0
       ? { generationID: record.generationID }
       : {}),
@@ -93,7 +97,41 @@ export default Plugin.define({
 
       return (
         <Show when={context.ui.model.current()?.providerID === "openrouter" ? state() : undefined}>
-          {(current) => <text fg={context.theme.text.muted}>{current().provider}</text>}
+          {(current) => (
+            <text
+              fg={current().switched ? context.theme.text.feedback.warning.base : context.theme.text.muted}
+            >
+              {current().provider}
+            </text>
+          )}
+        </Show>
+      )
+    }
+
+    const ProviderSidebar = (props: { readonly sessionID: string }) => {
+      const state = () => providers()[props.sessionID]
+
+      createEffect(() => {
+        if (props.sessionID) void hydrate(props.sessionID)
+      })
+
+      return (
+        <Show when={context.ui.model.current()?.providerID === "openrouter" ? state() : undefined}>
+          {(current) => (
+            <box flexDirection="column">
+              <text fg={context.theme.text.base}>
+                <b>OpenRouter</b>
+              </text>
+              <text fg={context.theme.text.muted}>{current().provider}</text>
+              <Show when={current().switched && current().previousProvider}>
+                {(prev) => (
+                  <text fg={context.theme.text.feedback.warning.base}>
+                    Switched from {prev()}
+                  </text>
+                )}
+              </Show>
+            </box>
+          )}
         </Show>
       )
     }
@@ -101,6 +139,11 @@ export default Plugin.define({
     const disposeStatus = context.ui.slot({
       append: "prompt.footer",
       render: (input) => <ProviderStatus sessionID={input.sessionID} />,
+    })
+
+    const disposeSidebar = context.ui.slot({
+      append: "sidebar.content",
+      render: (input) => <ProviderSidebar sessionID={input.sessionID} />,
     })
 
     context.keymap.layer(() => ({
@@ -137,6 +180,7 @@ export default Plugin.define({
               title: TITLE,
               message: [
                 `Provider: ${state.provider}`,
+                ...(state.switched && state.previousProvider ? [`Previous: ${state.previousProvider}`] : []),
                 `Generation: ${state.generationID ?? "-"}`,
                 `Model: ${state.model ?? "-"}`,
                 `Time: ${new Date(state.at).toISOString()}`,
@@ -150,6 +194,7 @@ export default Plugin.define({
     return () => {
       off()
       disposeStatus()
+      disposeSidebar()
     }
   },
 })

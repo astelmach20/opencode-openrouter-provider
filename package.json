@@ -1,17 +1,17 @@
 {
-  "name": "@itzfaisal/opencode-openrouter-provider",
-  "version": "0.1.0",
-  "description": "OpenCode plugin that shows which upstream OpenRouter provider served the current session's latest request",
+  "name": "@astelmach20/opencode-openrouter-provider",
+  "version": "0.2.0",
+  "description": "OpenCode plugin that shows which upstream OpenRouter provider served the current session's latest request (TUI + Desktop)",
   "license": "MIT",
   "author": "Faisal Alkheraiji",
   "type": "module",
-  "homepage": "https://github.com/iTzFaisal/opencode-openrouter-provider#readme",
+  "homepage": "https://github.com/astelmach20/opencode-openrouter-provider#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/iTzFaisal/opencode-openrouter-provider.git"
+    "url": "git+https://github.com/astelmach20/opencode-openrouter-provider.git"
   },
   "bugs": {
-    "url": "https://github.com/iTzFaisal/opencode-openrouter-provider/issues"
+    "url": "https://github.com/astelmach20/opencode-openrouter-provider/issues"
   },
   "keywords": [
     "opencode",
@@ -19,19 +19,23 @@
     "openrouter",
     "provider",
     "fallback",
-    "tui"
+    "tui",
+    "desktop",
+    "gui"
   ],
   "exports": {
     ".": "./src/index.ts",
     "./tui": "./src/tui.tsx",
-    "./rpc": "./src/rpc.ts"
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
-    "src"
+    "src",
+    "gui"
   ],
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p gui/tsconfig.json --noEmit"
   },
   "publishConfig": {
     "access": "public"
