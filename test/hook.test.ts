@@ -368,6 +368,92 @@ describe("server plugin http.response integration", () => {
     expect(await harness.state.latest?.({ sessionID: "ses_ignored" })).toEqual({ found: false })
   })
 
+  test("prevents slow out-of-order responses from overwriting newer providers", async () => {
+    const harness = createPluginHarness()
+    const cleanup = await plugin.setup(harness.ctx as never)
+    cleanups.push(async () => {
+      await cleanup?.()
+    })
+
+    const encoder = new TextEncoder()
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    const slowStream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        await slowGate
+        controller.enqueue(
+          encoder.encode('data: {"id":"gen-old","model":"test/model","provider":"OldProvider"}\n\ndata: [DONE]\n\n'),
+        )
+        controller.close()
+      },
+    })
+    const slowResponse = new Response(slowStream, { headers: { "content-type": "text/event-stream" } })
+    const fastResponse = new Response(
+      'data: {"id":"gen-new","model":"test/model","provider":"NewProvider"}\n\ndata: [DONE]\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    )
+
+    harness.state.hookCallback?.({ kind: "primary", sessionID: "ses_race", response: slowResponse })
+    harness.state.hookCallback?.({ kind: "primary", sessionID: "ses_race", response: fastResponse })
+
+    await waitFor(() => harness.state.emitted.length === 1)
+    expect(await harness.state.latest?.({ sessionID: "ses_race" })).toMatchObject({
+      found: true,
+      provider: "NewProvider",
+      switched: false,
+      generationID: "gen-new",
+    })
+
+    releaseSlow()
+    await Promise.all([slowResponse.text(), fastResponse.text()])
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(harness.state.emitted).toHaveLength(1)
+    expect(await harness.state.latest?.({ sessionID: "ses_race" })).toMatchObject({
+      found: true,
+      provider: "NewProvider",
+      switched: false,
+      generationID: "gen-new",
+    })
+  })
+
+  test("does not flag switched when changing to a different model", async () => {
+    const harness = createPluginHarness()
+    const cleanup = await plugin.setup(harness.ctx as never)
+    cleanups.push(async () => {
+      await cleanup?.()
+    })
+
+    const first = new Response(
+      'data: {"id":"gen-1","model":"anthropic/claude-sonnet-4","provider":"Amazon Bedrock"}\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    )
+    const second = new Response(
+      'data: {"id":"gen-2","model":"qwen/qwen3-coder","provider":"Fireworks"}\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    )
+
+    harness.state.hookCallback?.({ kind: "primary", sessionID: "ses_model", response: first })
+    await waitFor(() => harness.state.emitted.length === 1)
+    const firstAt = harness.state.emitted[0]!.data.at as number
+
+    harness.state.hookCallback?.({ kind: "primary", sessionID: "ses_model", response: second })
+    await waitFor(() => harness.state.emitted.length === 2)
+    const secondAt = harness.state.emitted[1]!.data.at as number
+
+    await Promise.all([first.text(), second.text()])
+
+    expect(secondAt).toBeGreaterThan(firstAt)
+    expect(await harness.state.latest?.({ sessionID: "ses_model" })).toMatchObject({
+      found: true,
+      provider: "Fireworks",
+      switched: false,
+      model: "qwen/qwen3-coder",
+    })
+  })
+
   test("disposes hook and RPC registrations on cleanup", async () => {
     const harness = createPluginHarness()
     const cleanup = await plugin.setup(harness.ctx as never)

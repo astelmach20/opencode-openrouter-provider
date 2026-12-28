@@ -2,6 +2,8 @@ import { Plugin } from "@opencode/plugin"
 import { inspectResponse, responseFormat } from "./inspect.js"
 import { OpenRouterProviderRpc, type ProviderState } from "./rpc.js"
 
+const MAX_SESSIONS = 1000
+
 function toProviderState(metadata: ProviderState): ProviderState {
   return {
     provider: metadata.provider,
@@ -17,12 +19,28 @@ export default Plugin.define({
   id: "openrouter-provider",
   async setup(ctx) {
     const latest = new Map<string, ProviderState>()
+    const latestSeq = new Map<string, number>()
+    let nextSeq = 0
     let disposed = false
+
+    const setLatest = (sessionID: string, state: ProviderState, seq: number) => {
+      latest.delete(sessionID)
+      latest.set(sessionID, state)
+      latestSeq.delete(sessionID)
+      latestSeq.set(sessionID, seq)
+
+      while (latest.size > MAX_SESSIONS) {
+        const oldest = latest.keys().next().value
+        if (oldest === undefined) break
+        latest.delete(oldest)
+        latestSeq.delete(oldest)
+      }
+    }
 
     const registration = await ctx.rpc.register(OpenRouterProviderRpc, {
       latest: async (input) => {
         const sessionID = (input as { sessionID?: unknown } | undefined)?.sessionID
-        if (typeof sessionID !== "string") return { found: false }
+        if (typeof sessionID !== "string" || sessionID.length === 0) return { found: false }
 
         const state = latest.get(sessionID)
         if (!state) return { found: false }
@@ -31,22 +49,28 @@ export default Plugin.define({
       },
     })
 
-    const record = async (clone: Response, sessionID: string) => {
+    const record = async (clone: Response, sessionID: string, seq: number) => {
       try {
         const metadata = await inspectResponse(clone)
         if (!metadata || disposed) return
 
+        const recordedSeq = latestSeq.get(sessionID)
+        if (recordedSeq !== undefined && seq < recordedSeq) return
+
         const previous = latest.get(sessionID)
         const sameModel = !previous?.model || !metadata.model || previous.model === metadata.model
         const switched = previous !== undefined && previous.provider !== metadata.provider && sameModel
+        const now = Date.now()
+        const at = previous !== undefined && now <= previous.at ? previous.at + 1 : now
+
         const state: ProviderState = {
           provider: metadata.provider,
           ...(switched ? { previousProvider: previous.provider, switched: true } : { switched: false }),
           ...(metadata.generationID !== undefined ? { generationID: metadata.generationID } : {}),
           ...(metadata.model !== undefined ? { model: metadata.model } : {}),
-          at: Date.now(),
+          at,
         }
-        latest.set(sessionID, state)
+        setLatest(sessionID, state, seq)
         await registration.events.emit("selected", { sessionID, ...state })
       } catch {
         // Metadata inspection must never affect a model request.
@@ -71,9 +95,10 @@ export default Plugin.define({
             return
           }
 
+          const seq = ++nextSeq
           // Read only the cloned branch in the background. The hook returns
           // immediately and leaves the response OpenCode consumes untouched.
-          void record(clone, event.sessionID)
+          void record(clone, event.sessionID, seq)
         },
         { providerID: "openrouter" },
       )
@@ -84,6 +109,8 @@ export default Plugin.define({
 
     return async () => {
       disposed = true
+      latest.clear()
+      latestSeq.clear()
       await hook.dispose()
       await registration.dispose()
     }

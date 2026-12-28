@@ -6,6 +6,10 @@ export type ProviderMetadata = {
 
 export type ResponseFormat = "sse" | "json"
 
+const MAX_SSE_BYTES = 256 * 1024
+const MAX_JSON_BYTES = 2 * 1024 * 1024
+const MAX_DATA_BUFFER_CHARS = 64 * 1024
+
 type ParseResult = { readonly ok: true; readonly value: unknown } | { readonly ok: false }
 
 function parseJson(text: string): ParseResult {
@@ -20,21 +24,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function extractProvider(value: unknown): ProviderMetadata | undefined {
-  if (!isRecord(value)) return undefined
-  if (typeof value.provider !== "string") return undefined
+function trimmedString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
 
-  const provider = value.provider.trim()
-  if (provider.length === 0) return undefined
+function extractFromRecord(record: Record<string, unknown>): ProviderMetadata | undefined {
+  const provider = trimmedString(record.provider)
+  if (!provider) return undefined
 
-  const generationID = typeof value.id === "string" && value.id.trim().length > 0 ? value.id : undefined
-  const model = typeof value.model === "string" && value.model.trim().length > 0 ? value.model : undefined
+  const generationID = trimmedString(record.id)
+  const model = trimmedString(record.model)
 
   return {
     provider,
     ...(generationID !== undefined ? { generationID } : {}),
     ...(model !== undefined ? { model } : {}),
   }
+}
+
+export function extractProvider(value: unknown): ProviderMetadata | undefined {
+  if (!isRecord(value)) return undefined
+
+  const direct = extractFromRecord(value)
+  if (direct) return direct
+
+  // Support OpenRouter Responses API events where metadata lives under `response`.
+  if (isRecord(value.response)) {
+    return extractFromRecord(value.response)
+  }
+
+  return undefined
 }
 
 export function responseFormat(contentType: string | null | undefined): ResponseFormat | undefined {
@@ -71,8 +92,9 @@ export function createSseProviderParser() {
 
     let value = line.slice(colon + 1)
     if (value.startsWith(" ")) value = value.slice(1)
-    if (value.trim().length === 0) return
-    if (value.trim() === "[DONE]") {
+    const trimmed = value.trim()
+    if (trimmed.length === 0) return
+    if (trimmed === "[DONE]") {
       done = true
       return
     }
@@ -84,7 +106,12 @@ export function createSseProviderParser() {
       return
     }
 
-    dataBuffer = dataBuffer.length > 0 ? `${dataBuffer}\n${value}` : value
+    const nextBuffer = dataBuffer.length > 0 ? `${dataBuffer}\n${value}` : value
+    if (nextBuffer.length > MAX_DATA_BUFFER_CHARS) {
+      dataBuffer = ""
+      return
+    }
+    dataBuffer = nextBuffer
     const combined = parseJson(dataBuffer)
     if (combined.ok) {
       dataBuffer = ""
@@ -107,6 +134,10 @@ export function createSseProviderParser() {
         processLine(line)
         if (metadata || done) return metadata
         newline = lineBuffer.indexOf("\n")
+      }
+      if (lineBuffer.length > MAX_DATA_BUFFER_CHARS) {
+        lineBuffer = ""
+        dataBuffer = ""
       }
       return undefined
     },
@@ -147,6 +178,7 @@ async function readSse(stream: ReadableStream<Uint8Array>): Promise<ProviderMeta
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   const parser = createSseProviderParser()
+  let bytesRead = 0
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -157,9 +189,10 @@ async function readSse(stream: ReadableStream<Uint8Array>): Promise<ProviderMeta
       }
       if (!value || value.byteLength === 0) continue
 
+      bytesRead += value.byteLength
       const found = parser.push(decoder.decode(value, { stream: true }))
       if (found) return found
-      if (parser.finished) return undefined
+      if (parser.finished || bytesRead >= MAX_SSE_BYTES) return undefined
     }
   } finally {
     cancelReader(reader)
@@ -170,11 +203,15 @@ async function readJson(stream: ReadableStream<Uint8Array>): Promise<ProviderMet
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   let text = ""
+  let bytesRead = 0
   try {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      if (value) text += decoder.decode(value, { stream: true })
+      if (!value || value.byteLength === 0) continue
+      bytesRead += value.byteLength
+      if (bytesRead > MAX_JSON_BYTES) return undefined
+      text += decoder.decode(value, { stream: true })
     }
     text += decoder.decode()
     const parsed = parseJson(text)

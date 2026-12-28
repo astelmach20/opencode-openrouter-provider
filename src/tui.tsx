@@ -13,15 +13,15 @@ function parseProviderState(value: unknown): ProviderState | undefined {
   if (typeof record.at !== "number" || !Number.isFinite(record.at)) return undefined
 
   return {
-    provider: record.provider,
-    ...(typeof record.previousProvider === "string" && record.previousProvider.length > 0
-      ? { previousProvider: record.previousProvider }
+    provider: record.provider.trim(),
+    ...(typeof record.previousProvider === "string" && record.previousProvider.trim().length > 0
+      ? { previousProvider: record.previousProvider.trim() }
       : {}),
     ...(typeof record.switched === "boolean" ? { switched: record.switched } : {}),
-    ...(typeof record.generationID === "string" && record.generationID.length > 0
-      ? { generationID: record.generationID }
+    ...(typeof record.generationID === "string" && record.generationID.trim().length > 0
+      ? { generationID: record.generationID.trim() }
       : {}),
-    ...(typeof record.model === "string" && record.model.length > 0 ? { model: record.model } : {}),
+    ...(typeof record.model === "string" && record.model.trim().length > 0 ? { model: record.model.trim() } : {}),
     at: record.at,
   }
 }
@@ -40,6 +40,8 @@ export default Plugin.define({
   setup(context) {
     const rpc = context.client.rpc(OpenRouterProviderRpc)
     const [providers, setProviders] = createSignal<ProviderMap>({})
+    const hydrated = new Set<string>()
+    const hydrating = new Set<string>()
     const location = context.location ?? context.data.location.default()
 
     const apply = (sessionID: string, state: ProviderState, keepExistingOnTie = false) => {
@@ -50,22 +52,42 @@ export default Plugin.define({
       })
     }
 
-    const hydrate = async (sessionID: string) => {
+    const clear = (sessionID: string) => {
+      setProviders((current) => {
+        if (!(sessionID in current)) return current
+        const next = { ...current }
+        delete next[sessionID]
+        return next
+      })
+    }
+
+    const hydrate = async (sessionID: string, force = false) => {
+      if (!sessionID) return
+      if (!force && (hydrated.has(sessionID) || hydrating.has(sessionID))) return
+      hydrating.add(sessionID)
       try {
+        const directory = location?.directory
         const result = (await rpc.latest(
           { sessionID },
-          { location: { directory: location.directory } },
+          directory ? { location: { directory } } : undefined,
         )) as { readonly found?: unknown } | undefined
-        if (result?.found !== true) return
+        hydrated.add(sessionID)
+        if (result?.found !== true) {
+          if (force) clear(sessionID)
+          return
+        }
 
         const state = parseProviderState(result)
         if (state) apply(sessionID, state, true)
       } catch {
         // Hydration is best-effort; live events still update the badge.
+      } finally {
+        hydrating.delete(sessionID)
       }
     }
 
     const matchesLocation = (incoming: { readonly directory?: string; readonly workspaceID?: string } | undefined) => {
+      if (!location?.directory) return true
       if (!incoming || incoming.directory !== location.directory) return false
       if (incoming.workspaceID && location.workspaceID && incoming.workspaceID !== location.workspaceID) return false
       return true
@@ -75,8 +97,11 @@ export default Plugin.define({
       if (!matchesLocation(event.location)) return
       const selected = parseSelected(event.data)
       if (!selected) return
+      hydrated.add(selected.sessionID)
       apply(selected.sessionID, selected.state)
     })
+
+    const isOpenRouter = () => context.ui.model.current()?.providerID === "openrouter"
 
     const activeSessionID = (): string | undefined => {
       const route = context.ui.router.current()
@@ -92,11 +117,11 @@ export default Plugin.define({
 
       createEffect(() => {
         const id = sessionID()
-        if (id) void hydrate(id)
+        if (id && isOpenRouter()) void hydrate(id)
       })
 
       return (
-        <Show when={context.ui.model.current()?.providerID === "openrouter" ? state() : undefined}>
+        <Show when={isOpenRouter() ? state() : undefined}>
           {(current) => (
             <text
               fg={current().switched ? context.theme.text.feedback.warning.base : context.theme.text.muted}
@@ -112,11 +137,11 @@ export default Plugin.define({
       const state = () => providers()[props.sessionID]
 
       createEffect(() => {
-        if (props.sessionID) void hydrate(props.sessionID)
+        if (props.sessionID && isOpenRouter()) void hydrate(props.sessionID)
       })
 
       return (
-        <Show when={context.ui.model.current()?.providerID === "openrouter" ? state() : undefined}>
+        <Show when={isOpenRouter() ? state() : undefined}>
           {(current) => (
             <box flexDirection="column">
               <text fg={context.theme.text.base}>
@@ -166,7 +191,7 @@ export default Plugin.define({
               return
             }
 
-            await hydrate(sessionID)
+            await hydrate(sessionID, true)
             const state = providers()[sessionID]
             if (!state) {
               await context.ui.dialog.alert({

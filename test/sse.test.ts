@@ -125,6 +125,38 @@ describe("SSE provider parser", () => {
       generationID: "gen-4",
     })
   })
+
+  test("extracts nested Responses API provider metadata and trims fields", () => {
+    expect(
+      extractProvider({
+        type: "response.created",
+        response: {
+          id: " resp-123 ",
+          model: " anthropic/claude-sonnet-4 ",
+          provider: " Amazon Bedrock ",
+        },
+      }),
+    ).toEqual({
+      provider: "Amazon Bedrock",
+      generationID: "resp-123",
+      model: "anthropic/claude-sonnet-4",
+    })
+  })
+
+  test("caps inspection on huge provider-less SSE streams and cancels the reader", async () => {
+    let cancelled = false
+    const chunk = encoder.encode(`data: {"choices":[{"delta":{"content":"${"x".repeat(16384)}"}}]}\n\n`)
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(chunk)
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    await expect(inspectResponse(sseResponse(stream))).resolves.toBeUndefined()
+    expect(cancelled).toBe(true)
+  })
 })
 
 describe("inspectResponse", () => {
