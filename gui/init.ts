@@ -10,23 +10,44 @@ type ProviderState = {
   at: number
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function unwrapRpcOutput(json: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(json)) return undefined
+  if ("output" in json) {
+    return isRecord(json.output) ? json.output : undefined
+  }
+  if (isRecord(json.data) && "output" in json.data) {
+    return isRecord(json.data.output) ? json.data.output : undefined
+  }
+  return json
+}
+
+function unwrapEventData(payload: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(payload)) return undefined
+  if (typeof payload.sessionID === "string") return payload
+  if (isRecord(payload.data)) return payload.data
+  return payload
+}
+
 function parseProviderState(value: unknown): ProviderState | undefined {
-  if (typeof value !== "object" || value === null) return undefined
-  const record = value as Record<string, unknown>
-  if (typeof record.provider !== "string" || record.provider.trim().length === 0) return undefined
-  if (typeof record.at !== "number" || !Number.isFinite(record.at)) return undefined
+  if (!isRecord(value)) return undefined
+  if (typeof value.provider !== "string" || value.provider.trim().length === 0) return undefined
+  if (typeof value.at !== "number" || !Number.isFinite(value.at)) return undefined
 
   return {
-    provider: record.provider.trim(),
-    ...(typeof record.previousProvider === "string" && record.previousProvider.trim().length > 0
-      ? { previousProvider: record.previousProvider.trim() }
+    provider: value.provider.trim(),
+    ...(typeof value.previousProvider === "string" && value.previousProvider.trim().length > 0
+      ? { previousProvider: value.previousProvider.trim() }
       : {}),
-    ...(typeof record.switched === "boolean" ? { switched: record.switched } : {}),
-    ...(typeof record.generationID === "string" && record.generationID.trim().length > 0
-      ? { generationID: record.generationID.trim() }
+    ...(typeof value.switched === "boolean" ? { switched: value.switched } : {}),
+    ...(typeof value.generationID === "string" && value.generationID.trim().length > 0
+      ? { generationID: value.generationID.trim() }
       : {}),
-    ...(typeof record.model === "string" && record.model.trim().length > 0 ? { model: record.model.trim() } : {}),
-    at: record.at,
+    ...(typeof value.model === "string" && value.model.trim().length > 0 ? { model: value.model.trim() } : {}),
+    at: value.at,
   }
 }
 
@@ -56,6 +77,11 @@ export default plugin.defineWindow((ctx) => {
   const sessionProviders = new Map<string, string | undefined>()
   const hydrated = new Set<string>()
   const hydrating = new Set<string>()
+  let disposed = false
+
+  ctx.Disposing.Connect(() => {
+    disposed = true
+  })
 
   const resolveServer = (server?: string) => server ?? Servers.Current() ?? "local"
   const keyFor = (serverId: string, sessionId: string) => `${serverId}:${sessionId}`
@@ -67,6 +93,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   const apply = (serverId: string, sessionId: string, state: ProviderState, keepExistingOnTie = false) => {
+    if (disposed) return
     const key = keyFor(serverId, sessionId)
     const existing = providers.get(key)
     if (existing && (existing.at > state.at || (keepExistingOnTie && existing.at === state.at))) return
@@ -78,7 +105,7 @@ export default plugin.defineWindow((ctx) => {
     sessionId: string,
     options?: { force?: boolean; server?: string; directory?: string },
   ) => {
-    if (!sessionId || !Server.IsLive()) return
+    if (disposed || !sessionId || !Server.IsLive()) return
     const serverId = resolveServer(options?.server)
     const key = keyFor(serverId, sessionId)
     const force = options?.force === true
@@ -98,14 +125,17 @@ export default plugin.defineWindow((ctx) => {
           ...(directory ? { directory } : {}),
         },
       )
+      if (disposed || !res.ok) return
+      const output = unwrapRpcOutput(res.json)
+      if (!output) return
       hydrated.add(key)
-      if (!res.ok || !res.json || res.json.found !== true) {
+      if (output.found !== true) {
         if (force && providers.delete(key)) {
           changed.Fire()
         }
         return
       }
-      const state = parseProviderState(res.json)
+      const state = parseProviderState(output)
       if (state) apply(serverId, sessionId, state, true)
     } catch {
       // Best-effort hydration; live RPC events still update the UI.
@@ -115,7 +145,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   const ensureHydrated = (sessionId: string | undefined, server?: string, directory?: string) => {
-    if (!sessionId || !Server.IsLive()) return
+    if (disposed || !sessionId || !Server.IsLive()) return
     const serverId = resolveServer(server)
     if (!isSessionOpenRouter(sessionId, serverId)) return
     const key = keyFor(serverId, sessionId)
@@ -124,7 +154,8 @@ export default plugin.defineWindow((ctx) => {
   }
 
   Server.OnEvent("rpc.openrouter-provider.selected", { allServers: true }).Connect((event) => {
-    const data = event.data as Record<string, unknown> | undefined
+    if (disposed) return
+    const data = unwrapEventData(event.data)
     const sessionId = typeof data?.sessionID === "string" ? data.sessionID : undefined
     if (!sessionId) return
     const state = parseProviderState(data)
@@ -135,7 +166,7 @@ export default plugin.defineWindow((ctx) => {
   })
 
   Server.Connected.Connect((connected) => {
-    if (!connected) return
+    if (disposed || !connected) return
     hydrated.clear()
     const current = Sessions.Routed()
     if (current?.id) {
@@ -146,6 +177,7 @@ export default plugin.defineWindow((ctx) => {
   })
 
   Sessions.Changed.Connect((session) => {
+    if (disposed) return
     const key = keyFor(session.serverId, session.id)
     const prevProviderId = sessionProviders.get(key)
     if (prevProviderId === session.providerId) return
